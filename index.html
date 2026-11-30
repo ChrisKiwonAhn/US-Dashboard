@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>U.S. Economic Monitor</title>
+<style>
+  :root{
+    --bg:#f6f5f1; --card:#fff; --ink:#1d2330; --muted:#667085; --line:#e4e2db;
+    --accent:#0f4c81; --accent2:#c8102e; --pos:#0f4c81; --neg:#c8102e; --ref:#98a2b3;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  header{padding:28px 32px 18px;border-bottom:1px solid var(--line);background:#fff}
+  h1{margin:0 0 4px;font-size:24px;letter-spacing:-.01em}
+  .q{margin:6px 0 14px;color:var(--muted);max-width:900px}
+  .q b{color:var(--ink)}
+  .status{display:flex;flex-wrap:wrap;gap:10px 28px;font-size:13px}
+  .status div span{color:var(--muted)}
+  .pill{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;font-weight:600}
+  .ok{background:#e6f4ea;color:#1e6b34}.warn{background:#fff4e0;color:#8a5300}.bad{background:#fde8e8;color:#9b1c1c}
+  .controls{margin-top:14px;display:flex;gap:6px;align-items:center;font-size:13px;color:var(--muted)}
+  .controls button{border:1px solid var(--line);background:#fff;padding:4px 10px;border-radius:6px;cursor:pointer;font:inherit;color:var(--ink)}
+  .controls button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+  main{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:18px;padding:22px 32px 40px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px 12px;display:flex;flex-direction:column}
+  .top{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+  .card h2{margin:0;font-size:15px}
+  .latest{text-align:right;white-space:nowrap}
+  .latest .v{font-size:22px;font-weight:650;font-variant-numeric:tabular-nums}
+  .latest .d{font-size:12px;color:var(--muted)}
+  .units{font-size:12px;color:var(--muted);margin:2px 0 6px}
+  svg{width:100%;height:220px;display:block;overflow:visible}
+  .axis text{font-size:10.5px;fill:var(--muted)}
+  .grid line{stroke:var(--line)}
+  .tip{position:fixed;pointer-events:none;background:var(--ink);color:#fff;padding:5px 8px;border-radius:5px;font-size:12px;display:none;z-index:10;font-variant-numeric:tabular-nums}
+  dl{display:grid;grid-template-columns:110px 1fr;gap:2px 10px;margin:10px 0 0;padding-top:10px;border-top:1px solid var(--line);font-size:12px}
+  dt{color:var(--muted)} dd{margin:0} dd a{color:var(--accent)}
+  .stale{color:#8a5300;font-weight:600}
+  footer{padding:0 32px 36px;color:var(--muted);font-size:12px}
+  #err{margin:30px;color:var(--neg)}
+</style>
+</head>
+<body>
+<header>
+  <h1>U.S. Economic Monitor</h1>
+  <p class="q"><b>Question:</b> Is the U.S. economy achieving a soft landing, with inflation returning to the Fed's 2% target without a sharp rise in unemployment, and how are interest rates and the dollar responding?</p>
+  <div class="status">
+    <div><span>Last successful data refresh:</span> <b id="ref"></b> <span id="refstat"></span></div>
+    <div><span>Last refresh attempt:</span> <span id="att"></span></div>
+    <div><span>Refresh schedule:</span> daily at 22:00 UTC (5 pm ET), GitHub Actions</div>
+  </div>
+  <p style="margin:4px 0 0;font-size:13px;color:var(--muted)">Latest <i>observation</i> dates differ by indicator and are shown on each chart. A refresh can run successfully without changing any value if the source has not released new data.</p>
+  <div class="controls">Sample:
+    <button data-y="0" class="on">2015–now</button><button data-y="5">Last 5 yrs</button><button data-y="2">Last 2 yrs</button>
+  </div>
+</header>
+<main id="grid"></main>
+<div id="err"></div>
+<footer>Data are produced by the U.S. Bureau of Economic Analysis, the Bureau of Labor Statistics and the Federal Reserve Board, and downloaded from FRED (Federal Reserve Bank of St. Louis, https://fred.stlouisfed.org). Growth-rate transformations are computed by <code>fetch_data.py</code> by matching dates, so missing source months show as gaps.</footer>
+<div class="tip" id="tip"></div>
+
+<script>
+const fmtTime = iso => {
+  if (!iso) return "never";
+  const d = new Date(iso);
+  const o = {year:"numeric",month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false};
+  return d.toLocaleString("en-GB",{...o,timeZone:"America/New_York"})+" ET ("+d.toLocaleString("en-GB",{...o,timeZone:"UTC"})+" UTC)";
+};
+const toX = p => {               // "2026-11-27" | "2026-10" | "2026Q3" -> decimal year
+  if (p.includes("Q")) return +p.slice(0,4) + (+p.slice(-1)-1)/4 + 0.125;
+  const [y,m,d] = p.split("-").map(Number);
+  return d ? y + (m-1)/12 + (d-1)/365 : y + (m-1)/12 + 1/24;
+};
+const dec = s => s.decimals ?? 2;
+const fmtV = (s,v) => {
+  const n = v.toLocaleString("en-US",{minimumFractionDigits:dec(s),maximumFractionDigits:dec(s)});
+  return s.signed && v>0 ? "+"+n : n;
+};
+const suffix = s => s.suffix || "";
+
+let DATA, YEARS = 0;
+const tip = document.getElementById("tip");
+
+function chart(svg, s){
+  const W = svg.clientWidth || 420, H = 220, m = {l:44,r:10,t:8,b:22};
+  let pts = s.points.map(([p,v]) => [toX(p),v,p]);
+  if (YEARS) { const cut = pts[pts.length-1][0] - YEARS; pts = pts.filter(q => q[0] >= cut); }
+  const xs = pts.map(q=>q[0]), ys = pts.map(q=>q[1]);
+  let y0 = Math.min(...ys), y1 = Math.max(...ys);
+  if (s.ref_line !== null && s.ref_line !== undefined){ y0 = Math.min(y0,s.ref_line); y1 = Math.max(y1,s.ref_line); }
+  if (s.chart === "bar"){ y0 = Math.min(y0,0); y1 = Math.max(y1,0); }
+  const pad = (y1-y0)*0.08 || 1; y0 -= pad; y1 += pad;
+  const x0 = Math.min(...xs), x1 = Math.max(...xs) + (s.chart==="bar" ? (xs[1]-xs[0]||0)/2 : 0);
+  const X = x => m.l + (x-x0)/(x1-x0||1)*(W-m.l-m.r);
+  const Y = y => m.t + (y1-y)/(y1-y0)*(H-m.t-m.b);
+  // nice ticks
+  const step = (() => { const r=(y1-y0)/5, p=10**Math.floor(Math.log10(r)), f=r/p; return (f<1.5?1:f<3?2:f<7?5:10)*p; })();
+  let g = `<g class="grid">`, ax = `<g class="axis">`;
+  for (let t=Math.ceil(y0/step)*step; t<=y1; t+=step){
+    g += `<line x1="${m.l}" x2="${W-m.r}" y1="${Y(t)}" y2="${Y(t)}"/>`;
+    ax += `<text x="${m.l-6}" y="${Y(t)+3.5}" text-anchor="end">${+t.toFixed(4)}</text>`;
+  }
+  const yrStep = (x1-x0) > 8 ? 2 : 1;
+  for (let yr=Math.ceil(x0); yr<=x1; yr+=yrStep) ax += `<text x="${X(yr)}" y="${H-6}" text-anchor="middle">${yr}</text>`;
+  g += `</g>`; ax += `</g>`;
+  let body = "";
+  if (s.chart === "bar"){
+    const bw = Math.max(1, (W-m.l-m.r)/pts.length*0.75);
+    body = pts.map(([x,v]) => `<rect x="${X(x)-bw/2}" width="${bw}" y="${Math.min(Y(v),Y(0))}" height="${Math.abs(Y(v)-Y(0))}" fill="${v>=0?'var(--pos)':'var(--neg)'}" opacity=".85"/>`).join("");
+  } else {
+    let d = "";
+    pts.forEach(([x,v],i) => {
+      if (!i) d += `M${X(x)},${Y(v)}`;
+      else if (s.chart === "step") d += `H${X(x)}V${Y(v)}`;
+      else d += `L${X(x)},${Y(v)}`;
+    });
+    body = `<path d="${d}" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linejoin="round"/>`;
+  }
+  let ref = "";
+  if (s.ref_line !== null && s.ref_line !== undefined)
+    ref = `<line x1="${m.l}" x2="${W-m.r}" y1="${Y(s.ref_line)}" y2="${Y(s.ref_line)}" stroke="var(--ref)" stroke-dasharray="${s.ref_line?'5 4':'0'}" stroke-width="1.2"/>`;
+  const last = pts[pts.length-1];
+  const dot = s.chart==="bar" ? "" : `<circle cx="${X(last[0])}" cy="${Y(last[1])}" r="3.5" fill="var(--accent2)"/>`;
+  svg.innerHTML = g + ref + body + ax + dot + `<line class="cross" stroke="var(--muted)" stroke-width="1" y1="${m.t}" y2="${H-m.b}" style="display:none"/>`;
+  const cross = svg.querySelector(".cross");
+  svg.onmousemove = e => {
+    const r = svg.getBoundingClientRect(), xv = x0 + (e.clientX-r.left-m.l)/(W-m.l-m.r)*(x1-x0);
+    let best = pts[0]; for (const q of pts) if (Math.abs(q[0]-xv) < Math.abs(best[0]-xv)) best = q;
+    cross.setAttribute("x1",X(best[0])); cross.setAttribute("x2",X(best[0])); cross.style.display="";
+    tip.style.display="block"; tip.style.left=(e.clientX+12)+"px"; tip.style.top=(e.clientY-28)+"px";
+    tip.textContent = `${best[2]}: ${fmtV(s,best[1])}${suffix(s)}`;
+  };
+  svg.onmouseleave = () => { tip.style.display="none"; cross.style.display="none"; };
+}
+
+function render(){
+  const grid = document.getElementById("grid"); grid.innerHTML = "";
+  for (const s of DATA.series){
+    const c = document.createElement("section"); c.className = "card";
+    const stale = s.status !== "ok" ? `<dt>Status</dt><dd class="stale">${s.status}</dd>` : "";
+    c.innerHTML = `
+      <div class="top"><h2>${s.title}</h2>
+        <div class="latest"><div class="v">${fmtV(s,s.latest_value)}${suffix(s)}</div><div class="d">latest obs: ${s.latest_obs}</div></div></div>
+      <div class="units">${s.units}</div>
+      <svg></svg>
+      <dl>
+        <dt>Units</dt><dd>${s.units}</dd>
+        <dt>Frequency</dt><dd>${s.frequency}</dd>
+        <dt>Latest obs.</dt><dd>${s.latest_obs}</dd>
+        <dt>Source</dt><dd>${s.source} [FRED series <a href="${s.fred_url}" target="_blank">${s.fred}</a>; <a href="${s.original_url}" target="_blank">original release</a>]</dd>
+        <dt>Transformation</dt><dd>${s.transform_note}</dd>
+        <dt>Sample</dt><dd>${s.points[0][0]} to ${s.latest_obs}</dd>${stale}
+      </dl>`;
+    grid.appendChild(c);
+    chart(c.querySelector("svg"), s);
+  }
+}
+
+fetch("data/data.json", {cache:"no-store"}).then(r => r.json()).then(d => {
+  DATA = d;
+  document.getElementById("ref").textContent = fmtTime(d.last_success_utc);
+  document.getElementById("att").textContent = fmtTime(d.last_attempt_utc);
+  const cls = {success:"ok",partial:"warn",failed:"bad"}[d.status] || "warn";
+  document.getElementById("refstat").innerHTML = `<span class="pill ${cls}">${d.status}</span>`;
+  render();
+}).catch(e => { document.getElementById("err").textContent = "Could not load data/data.json: " + e; });
+
+document.querySelectorAll(".controls button").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".controls button").forEach(x => x.classList.remove("on"));
+  b.classList.add("on"); YEARS = +b.dataset.y; render();
+});
+let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => DATA && render(), 150); });
+</script>
+</body>
+</html>
