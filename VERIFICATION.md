@@ -28,24 +28,19 @@ The latest CPI y/y shown is therefore September 2026, even though the latest ind
 After the first live refresh, `data/verification.csv` lists the same fields for every series, and it is regenerated on
 every run.
 
-## 2. Pipeline test (offline, before deployment)
+## 2. Pipeline tests and failures along the way
 
-`fetch_data.py` was run twice against a local mock of FRED's CSV endpoint (recent values equal to the real ones
-above; older history synthetic). Both runs succeeded, the dashboard values matched the hand calculations, and the
-October 2025 gap was handled correctly. The log:
+- Before deployment, the download and transformation code was tested against a local mock of the FRED API. The mock used the real recent values above and synthetic older history. The results matched the hand calculations, and the October 2025 gap was handled correctly.
+- **Failed attempt 1:** a GitHub Actions cron using FRED's no-key CSV download. All requests timed out (`The read operation timed out`).
+- **Failed attempt 2:** the same download from my Mac also timed out (`[Errno 60] Operation timed out`).
+- **Fix:** the official FRED API with a free key, which is designed for programs.
 
-```
-run_utc,status,latest_observations,errors
-2026-11-30T17:24:18+00:00,success,gdp=2026-Q3; cpi=2026-10; pce=2026-10; unemp=2026-10; payrolls=2026-10; fedfunds=2026-11-26; t10=2026-11-25; usd=2026-11-20,
-2026-11-30T17:24:19+00:00,success,gdp=2026-Q3; cpi=2026-10; pce=2026-10; unemp=2026-10; payrolls=2026-10; fedfunds=2026-11-26; t10=2026-11-25; usd=2026-11-20,
-```
+## 3. Successful refresh on Streamlit (screenshots to add)
 
-The second run produced identical values, which is the expected behaviour when no new data has been released.
-
-## 3. Live refresh on GitHub (screenshots to add)
-
-1. Actions tab → green "Refresh US dashboard data" run → open the log. It shows 8 `OK ...` lines and `Refresh success at ...`.
-2. The live dashboard header: **Last successful data refresh** next to the per-chart **latest obs** dates.
-3. Next day: `data/refresh_log.csv` with a second row from the scheduled 22:00 UTC run.
+1. The deployed app header: **Last successful data refresh** (ET/UTC) next to each chart's **Latest observation** date.
+2. The **Refresh log** table at the bottom of the app, after pressing 🔄 *Refresh now* at least once. A new row with
+   identical values shows a successful refresh with no new data released.
+3. Optional: Streamlit's *Manage app → logs* panel, showing the `[refresh] OK ...` lines for all 8 series.
+4. Optional: compare the app's **Verification** table with the table in section 1 and with the original-source pages.
 
 _[paste screenshots here]_

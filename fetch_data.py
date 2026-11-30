@@ -9,18 +9,25 @@ needed. Writes:
   data/refresh_log.csv   - one row per run (evidence of scheduled refreshes)
   data/verification.csv  - latest observation of each series + links to check it
 
-Standard library only.  Run:  python fetch_data.py
+Standard library only.  Run:  python3 fetch_data.py   (no key needed from a home connection)
 """
 import csv
 import datetime as dt
 import io
 import json
 import os
+import subprocess
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
 BASE = os.environ.get("FRED_BASE", "https://fred.stlouisfed.org")
+API_BASE = os.environ.get("FRED_API_BASE", "https://api.stlouisfed.org")
+API_KEY = os.environ.get("FRED_API_KEY", "").strip()   # free key: https://fredaccount.stlouisfed.org/apikeys
+_KEYFILE = Path(__file__).parent / "fred_key.txt"
+if not API_KEY and _KEYFILE.exists():
+    API_KEY = _KEYFILE.read_text().strip()
 OUT = Path(__file__).parent / "data"
 START = "2015-01-01"
 
@@ -84,11 +91,42 @@ SERIES = [
 ]
 
 
+UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"
+
+
+def _get(url):
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*"})
+    last = None
+    for attempt in range(2):                       # retry transient errors
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                return r.read().decode("utf-8")
+        except Exception as e:
+            last = e
+            try:   # fallback: system curl (handles macOS certificates/proxies)
+                out = subprocess.run(["curl", "-fsSL", "--max-time", "20", "-A", UA, url],
+                                     capture_output=True, text=True, timeout=30)
+                if out.returncode == 0 and out.stdout:
+                    return out.stdout
+            except Exception:
+                pass
+            time.sleep(3 * (attempt + 1))
+    raise last
+
+
 def fetch(s):
-    url = f"{BASE}/graph/fredgraph.csv?id={s['fred']}&cosd={START}"
-    req = urllib.request.Request(url, headers={"User-Agent": "us-dashboard/1.0 (course project)"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        text = r.read().decode("utf-8")
+    if API_KEY:   # official FRED API (works from GitHub Actions)
+        url = (f"{API_BASE}/fred/series/observations?series_id={s['fred']}"
+               f"&api_key={API_KEY}&file_type=json&observation_start={START}")
+        js = json.loads(_get(url))
+        if "observations" not in js:
+            raise RuntimeError(f"FRED API error: {js.get('error_message', js)}")
+        pts = [(o["date"], float(o["value"])) for o in js["observations"] if o["value"] not in ("", ".")]
+        if not pts:
+            raise RuntimeError("no observations")
+        return pts
+    # fallback without a key: public CSV download (often blocked from cloud servers)
+    text = _get(f"{BASE}/graph/fredgraph.csv?id={s['fred']}&cosd={START}")
     rows = list(csv.reader(io.StringIO(text)))
     if not rows or len(rows[0]) < 2 or rows[0][1] != s["fred"]:
         raise RuntimeError(f"unexpected response: {text[:120]!r}")
@@ -171,6 +209,7 @@ def main():
     }
     if status != "failed":
         (OUT / "data.json").write_text(json.dumps(payload, indent=1))
+        (OUT / "data.js").write_text("window.DASHBOARD_DATA = " + json.dumps(payload) + ";\n")
         with open(OUT / "verification.csv", "w", newline="") as f:
             w = csv.writer(f)
             w.writerow(["id", "indicator", "fred_series_id", "latest_raw_period", "latest_raw_value",
@@ -183,8 +222,9 @@ def main():
     with open(log, "a", newline="") as f:
         w = csv.writer(f)
         if new:
-            w.writerow(["run_utc", "status", "latest_observations", "errors"])
-        w.writerow([now.isoformat(timespec="seconds"), status,
+            w.writerow(["run_utc", "run_local", "trigger", "status", "latest_observations", "errors"])
+        w.writerow([now.isoformat(timespec="seconds"), now.astimezone().strftime("%Y-%m-%d %H:%M %Z"),
+                    os.environ.get("TRIGGER", "manual"), status,
                     "; ".join(f"{x['id']}={x['latest_raw_obs'] if 'latest_raw_obs' in x else x['latest_obs']}" for x in out_series),
                     " | ".join(errors)])
     print(f"Refresh {status} at {now:%Y-%m-%d %H:%M:%S} UTC")

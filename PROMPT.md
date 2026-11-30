@@ -26,13 +26,19 @@
 ## Prompt 3
 > Ok maybe easier if we use the USA? Guide me step by step.
 
-(I first chose South Korea using Bank of Korea ECOS data. I switched to the U.S. because FRED needs no API key, which makes the automated refresh simpler to set up.)
+## Prompt 4
+> Can't I just make one for me to download and run on my Mac? Why do I need to do this on GitHub?
+
+(I first chose South Korea using Bank of Korea ECOS data. I switched to the U.S. because FRED's documentation and signup are in English. The first live run timed out because FRED's no-key CSV download blocks cloud servers, so the agent switched the script to the official FRED API, with a free key stored as a GitHub secret.)
+
+## Prompt 5
+> Oh I need to upload it on Streamlit.
 
 ## Design decisions made by the agent and accepted
 - **Data:** 8 indicators covering growth, inflation (CPI and the Fed's target measure, core PCE), the labor market, policy and long rates, and the dollar.
 - **Sources:** data produced by BEA, BLS and the Federal Reserve Board, retrieved from FRED (run by the St. Louis Fed). Each chart links to both the FRED series and the original release.
 - **Sample:** Jan 2015 to latest, with buttons for the last 5 and 2 years.
-- **Automation:** Python (standard library only) + GitHub Actions cron (daily 22:00 UTC) + GitHub Pages.
+- **Hosting and automation:** a Streamlit app on Streamlit Community Cloud, deployed from GitHub. It uses the official FRED API, with a free key stored in Streamlit's secrets. Data are cached for 6 hours, and any page view after that triggers a fresh download, so the charts update on a regular schedule. A 'Refresh now' button forces an immediate refresh. Earlier attempts (a GitHub Actions cron and a local Mac schedule) failed because FRED's no-key CSV download blocks scripts.
 - **Refresh vs observation:** the header shows the last successful refresh time (ET and UTC); each chart shows its own latest observation date.
 - **Robustness:** growth rates are computed by matching dates, so missing months leave gaps. A failed series keeps its last good copy and is marked "stale".
-- **Evidence:** every run appends to `data/refresh_log.csv` and rewrites `data/verification.csv`.
+- **Evidence:** the app shows a verification table and a refresh log, and prints `[refresh]` lines to the Streamlit server logs.
