@@ -1,0 +1,2 @@
+run_utc,run_local,trigger,status,latest_observations,errors
+2026-12-01T10:21:00+00:00,2026-12-01 10:21 UTC,manual,failed,,gdp: The read operation timed out | cpi: The read operation timed out | pce: The read operation timed out | unemp: The read operation timed out | payrolls: The read operation timed out | fedfunds: The read operation timed out | t10: The read operation timed out | usd: The read operation timed out
